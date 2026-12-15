@@ -91,6 +91,9 @@ RUN mkdir -p /etc/1panel \
     /opt/1panel/data \
     /opt/1panel/runtime
 
+# Copy frontend dist to web assets (embed)
+COPY --from=frontend-builder /dist /build/core/cmd/server/web/assets
+
 # Copy built artifacts
 COPY --from=frontend-builder /build/core/cmd/server/web /opt/1panel/web
 COPY --from=go-builder /build/1panel-core /usr/local/bin/1panel-core
