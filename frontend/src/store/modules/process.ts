@@ -155,9 +155,9 @@ export const ProcessStore = defineStore('ProcessStore', () => {
 
         const href = window.location.href;
         const protocol = href.split('//')[0] === 'http:' ? 'ws' : 'wss';
-        const ipLocal = href.split('//')[1].split('/')[0];
-
-        const url = `${protocol}://${ipLocal}/api/v2/process/ws?operateNode=${currentNode}`;
+        // 使用面板地址（支持子路径和子域名）
+        const baseUrl = window.location.origin;
+        const url = `${protocol}://${baseUrl}/api/v2/process/ws?operateNode=${currentNode}`;
         const authError = await checkStreamAuth(url, currentNode);
         if (token !== initWebSocketToken || connectionRefCount === 0) {
             if (token === initWebSocketToken) {
