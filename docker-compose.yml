@@ -1,0 +1,28 @@
+# 123panel — 路由器 ARM64 Docker 管理面板
+# 用法：docker compose up -d，然后访问 http://<路由器IP>:9999
+services:
+  123panel:
+    image: ghcr.io/fanling1970/123panel:latest
+    container_name: 123panel
+    restart: unless-stopped
+    # 与宿主机共享 PID/IPC/UTS 命名空间，chroot 后面板才能看到真实主机
+    pid: host
+    ipc: host
+    privileged: true
+    environment:
+      - TZ=Asia/Shanghai
+    volumes:
+      - /:/hostfs                              # 路由器根文件系统（entrypoint 会 chroot 到这里）
+      - 123panel-data:/opt/1panel              # 面板数据、数据库、日志
+      - /var/run/docker.sock:/var/run/docker.sock
+    ports:
+      - "9999:9999"                            # core 面板端口
+    networks:
+      - 123panel
+
+networks:
+  123panel:
+    driver: bridge
+
+volumes:
+  123panel-data:
