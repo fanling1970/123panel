@@ -8,13 +8,15 @@ FROM node:20-alpine AS frontend-builder
 WORKDIR /build
 
 # Copy package files first for layer caching
-COPY frontend/package.json frontend/package-lock.json ./
-RUN npm ci
+COPY frontend/package.json frontend/package-lock.json ./frontend/
+RUN cd frontend && npm ci
 
-COPY frontend/ .
+COPY frontend/ ./frontend/
 
-# Build production frontend
-RUN npm run build:pro
+# Build production frontend (vite outDir is ../core/cmd/server/web, resolves to /core/... from /build/frontend)
+RUN cd frontend && npm run build:pro && \
+    mkdir -p /build/dist && \
+    mv /core/cmd/server/web/* /build/dist/
 
 ############################
 # Stage 2: Download Go modules
@@ -43,11 +45,12 @@ FROM go-base AS go-builder
 
 WORKDIR /build
 
-# Copy all source code
-COPY . .
+# Copy Go source code
+COPY core/ ./core/
+COPY agent/ ./agent/
 
-# Copy frontend dist to web dir for go:embed (vite outDir is ../core/cmd/server/web)
-COPY --from=frontend-builder /build/core/cmd/server/web /build/core/cmd/server/web
+# Copy frontend dist to web dir for go:embed
+COPY --from=frontend-builder /build/dist /build/core/cmd/server/web
 
 # Build core binary
 RUN cd /build/core && \
