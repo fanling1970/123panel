@@ -60,6 +60,12 @@ RUN cd /build/core && \
     -o /build/1panel-core \
     cmd/server/main.go
 
+# Create placeholder KVM binaries so go:embed in agent/utils/vm/helper passes
+# (real binaries are built from QEMU upstream and not needed for this ARM64 panel)
+RUN mkdir -p /build/agent/utils/vm/helper/bin && \
+    touch /build/agent/utils/vm/helper/bin/1panel-kvm-amd64 \
+          /build/agent/utils/vm/helper/bin/1panel-kvm-arm64
+
 # Build agent binary
 RUN cd /build/agent && \
     CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} go build \
