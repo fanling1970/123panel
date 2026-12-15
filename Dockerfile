@@ -46,11 +46,8 @@ WORKDIR /build
 # Copy all source code
 COPY . .
 
-# Create empty assets dir so go:embed passes compilation
-RUN mkdir -p /build/core/cmd/server/web/assets
-
-# Create empty assets dir so go:embed passes compilation
-RUN mkdir -p /build/core/cmd/server/web/assets
+# Create assets dir with a placeholder file so go:embed passes compilation
+RUN mkdir -p /build/core/cmd/server/web/assets && touch /build/core/cmd/server/web/assets/.gitkeep
 
 # Build core binary
 RUN cd /build/core && \
@@ -101,7 +98,7 @@ RUN mkdir -p /etc/1panel \
 COPY --from=frontend-builder /build/dist /build/core/cmd/server/web/assets
 
 # Copy built artifacts
-COPY --from=frontend-builder /build/core/cmd/server/web /opt/1panel/web
+COPY --from=go-builder /build/core/cmd/server/web /opt/1panel/web
 COPY --from=go-builder /build/1panel-core /usr/local/bin/1panel-core
 COPY --from=go-builder /build/1panel-agent /usr/local/bin/1panel-agent
 
