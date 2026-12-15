@@ -1,0 +1,21 @@
+# Keep the Docker build context small so the build starts fast.
+.git
+.github
+.idea
+.vscode
+docs
+scripts
+frontend/node_modules
+frontend/dist
+frontend/logs
+**/*.log
+**/*.md
+build*.log
+gh_page.html
+run_page.html
+Makefile
+sonar-project.properties
+CODE_OF_CONDUCT.md
+CONTRIBUTING.md
+LICENSE
+OWNERS

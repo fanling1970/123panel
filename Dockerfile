@@ -1,126 +1,108 @@
-# syntax=docker/dockerfile:1
+# Minimal multi-stage image build for 123panel (core + agent).
+# Follows the 1dpanel approach: all compile stages run natively on the build
+# platform (--platform=$BUILDPLATFORM) and only cross-compile via GOARCH/CGO,
+# so QEMU emulation is NOT used and the build takes ~10 minutes.
 
-############################
-# Stage 1: Build frontend
-############################
-FROM node:20-alpine AS frontend-builder
+FROM --platform=$BUILDPLATFORM node:22-bookworm-slim AS web
 
-WORKDIR /build
-
-# Copy package files first for layer caching
+WORKDIR /src
 COPY frontend/package.json frontend/package-lock.json ./frontend/
-RUN cd frontend && npm ci
-
+RUN cd frontend && npm ci --include=optional --no-audit --no-fund
 COPY frontend/ ./frontend/
+# vite outDir is ../core/cmd/server/web (relative to /src/frontend)
+RUN cd frontend && npm run build:pro
 
-# Build production frontend (vite outDir ../core/cmd/server/web resolves to /build/core/cmd/server/web)
-RUN cd frontend && npm run build:pro && \
-    mkdir -p /build/dist && \
-    mv /build/core/cmd/server/web/* /build/dist/
+FROM --platform=$BUILDPLATFORM golang:1.27.3-bookworm AS build
 
-############################
-# Stage 2: Download Go modules
-############################
-FROM golang:1.23-alpine AS go-base
-
+ARG TARGETOS
 ARG TARGETARCH
+# Empty by default (Go uses proxy.golang.org). Override locally when needed, e.g.
+# --build-arg GOPROXY=https://mirrors.aliyun.com/goproxy/,direct
+ARG GOPROXY
+ENV GOPROXY=${GOPROXY}
 
-ENV GOTOOLCHAIN=auto
-
-WORKDIR /build
-
-# Install build dependencies
-RUN apk add --no-cache git ca-certificates tzdata
-
-# Copy go.mod and go.sum for dependency download
+WORKDIR /src
 COPY core/go.mod core/go.sum ./core/
 COPY agent/go.mod agent/go.sum ./agent/
-RUN cd /build/core && go mod download
-RUN cd /build/agent && go mod download
+RUN cd core && go mod download && cd ../agent && go mod download
 
-############################
-# Stage 3: Build Go binaries
-############################
-FROM go-base AS go-builder
+# Only copy what the Go build needs; frontend assets come from the web stage.
+COPY core ./core
+COPY agent ./agent
+COPY --from=web /src/core/cmd/server/web/assets ./core/cmd/server/web/assets
+COPY --from=web /src/core/cmd/server/web/index.html ./core/cmd/server/web/index.html
 
-WORKDIR /build
+# Embedded KVM helper binaries required by agent/utils/vm/helper. The real
+# binaries are built from QEMU upstream and are not needed here (ARM64 router
+# panel), so create empty placeholders to satisfy go:embed.
+RUN mkdir -p agent/utils/vm/helper/bin && \
+    touch agent/utils/vm/helper/bin/1panel-kvm-amd64 \
+          agent/utils/vm/helper/bin/1panel-kvm-arm64
 
-# Copy Go source code
-COPY core/ ./core/
-COPY agent/ ./agent/
+RUN cd core && CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
+    go build -trimpath -ldflags '-s -w' -o /out/1panel-core ./cmd/server
+RUN cd agent && CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
+    go build -trimpath -ldflags '-s -w' -o /out/1panel-agent ./cmd/server
 
-# Copy frontend dist to web dir for go:embed
-COPY --from=frontend-builder /build/dist /build/core/cmd/server/web
+FROM debian:bookworm-slim
 
-# Build core binary
-RUN cd /build/core && \
-    CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} go build \
-    -trimpath \
-    -ldflags '-s -w' \
-    -o /build/1panel-core \
-    cmd/server/main.go
+# docker CLI + compose plugin are required by the agent:
+# - agent/utils/common/common.go probes `docker compose version`
+# - every compose operation runs through that CLI
+ARG TARGETARCH
+ARG DOCKER_CLI_VERSION=27.5.1
+ARG DOCKER_COMPOSE_VERSION=v2.36.1
 
-# Create placeholder KVM binaries so go:embed in agent/utils/vm/helper passes
-# (real binaries are built from QEMU upstream and not needed for this ARM64 panel)
-RUN mkdir -p /build/agent/utils/vm/helper/bin && \
-    touch /build/agent/utils/vm/helper/bin/1panel-kvm-amd64 \
-          /build/agent/utils/vm/helper/bin/1panel-kvm-arm64
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl util-linux \
+    && rm -rf /var/lib/apt/lists/*
 
-# Build agent binary
-RUN cd /build/agent && \
-    CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} go build \
-    -trimpath \
-    -ldflags '-s -w' \
-    -o /build/1panel-agent \
-    cmd/server/main.go
+RUN set -eux; \
+    case "${TARGETARCH}" in \
+        amd64) cli_arch=x86_64 ;; \
+        arm64) cli_arch=aarch64 ;; \
+        *) echo "unsupported architecture: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL -o /tmp/docker.tgz \
+        "https://download.docker.com/linux/static/stable/${cli_arch}/docker-${DOCKER_CLI_VERSION}.tgz"; \
+    tar -xzf /tmp/docker.tgz -C /tmp; \
+    install -m 0755 /tmp/docker/docker /usr/local/bin/docker; \
+    rm -rf /tmp/docker /tmp/docker.tgz; \
+    mkdir -p /usr/local/lib/docker/cli-plugins; \
+    curl -fsSL -o /usr/local/lib/docker/cli-plugins/docker-compose \
+        "https://github.com/docker/compose/releases/download/${DOCKER_COMPOSE_VERSION}/docker-compose-linux-${cli_arch}"; \
+    chmod 0755 /usr/local/lib/docker/cli-plugins/docker-compose; \
+    docker --version; \
+    docker compose version
 
-############################
-# Stage 4: Final image
-############################
-FROM alpine:3.19
+COPY --from=build /out/1panel-core /usr/local/bin/1panel-core
+COPY --from=build /out/1panel-agent /usr/local/bin/1panel-agent
 
-LABEL maintainer="123panel <support@123panel.io>"
-LABEL description="123panel - Docker Management Panel for Home/NAS Users"
+COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
+# 1pctl is both the config file read by core/agent (BASE_DIR, ORIGINAL_VERSION,
+# ...) and the CLI used inside the container, so it stays a real shell script.
+COPY docker/1pctl.sh /usr/local/bin/1pctl
+# 兼容旧部署：部分 compose/运行命令把入口点写成 /entrypoint.sh。
+# 同时把 Windows 检出可能带入的 CRLF 归一化，避免 shebang 失效。
+RUN sed -i 's/\r$//' /usr/local/bin/entrypoint.sh /usr/local/bin/1pctl \
+    && chmod 0755 /usr/local/bin/entrypoint.sh /usr/local/bin/1pctl \
+    && ln -sfn /usr/local/bin/entrypoint.sh /entrypoint.sh \
+    && mkdir -p /opt/1panel/conf /opt/1panel/db /opt/1panel/log /opt/1panel/tmp \
+    /opt/1panel/apps /opt/1panel/resource /opt/1panel/runtime \
+    /opt/1panel/firewall /opt/1panel/docker/compose /opt/1panel/mcp \
+    /etc/1panel /hostfs /usr/local/share/1panel
+# The core looks for this config file to run in "dev" mode; it is the same
+# file upstream embeds into the binary. Keep a template outside of /opt/1panel
+# so the entrypoint can restore it when the data directory is a bind mount
+# (bind mounts start empty and hide the image content).
+COPY --from=build /src/core/cmd/server/conf/app.yaml /usr/local/share/1panel/app.yaml
+RUN cp /usr/local/share/1panel/app.yaml /opt/1panel/conf/app.yaml
 
-# Install runtime dependencies
-RUN apk add --no-cache \
-    ca-certificates \
-    curl \
-    tzdata \
-    supervisor \
-    bash \
-    sqlite \
-    && rm -rf /var/cache/apk/*
-
-# Create directories
-RUN mkdir -p /etc/1panel \
-    /opt/1panel \
-    /opt/1panel/conf \
-    /opt/1panel/db \
-    /opt/1panel/backup \
-    /opt/1panel/logs \
-    /opt/1panel/resources \
-    /opt/1panel/data \
-    /opt/1panel/runtime
-
-# Copy built artifacts
-COPY --from=go-builder /build/core/cmd/server/web /opt/1panel/web
-COPY --from=go-builder /build/1panel-core /usr/local/bin/1panel-core
-COPY --from=go-builder /build/1panel-agent /usr/local/bin/1panel-agent
-
-# Copy configuration (embeds into binary, but copy for reference/override)
-COPY core/cmd/server/conf/app.yaml /opt/1panel/conf/app.yaml
-
-# Set working directory
-WORKDIR /opt/1panel
-
-# Expose ports
 EXPOSE 9999
-EXPOSE 12726
+VOLUME ["/opt/1panel"]
 
-# Health check
-HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
-    CMD curl -f http://localhost:9999/health || exit 1
+# Agent socket + core web port must both be up.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=120s --retries=3 \
+    CMD ["bash", "-c", "test -S /etc/1panel/agent.sock && (echo > /dev/tcp/127.0.0.1/9999)"]
 
-# Run the server
-CMD ["1panel-core", "server"]
+ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
