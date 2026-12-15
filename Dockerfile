@@ -46,9 +46,8 @@ WORKDIR /build
 # Copy all source code
 COPY . .
 
-# Create assets dir with frontend dist so go:embed passes compilation
-COPY --from=frontend-builder /build/dist /build/core/cmd/server/web/assets
-COPY --from=frontend-builder /build/dist/index.html /build/core/cmd/server/web/index.html
+# Copy frontend dist to web dir for go:embed (vite outDir is ../core/cmd/server/web)
+COPY --from=frontend-builder /build/core/cmd/server/web /build/core/cmd/server/web
 
 # Build core binary
 RUN cd /build/core && \
@@ -94,12 +93,6 @@ RUN mkdir -p /etc/1panel \
     /opt/1panel/resources \
     /opt/1panel/data \
     /opt/1panel/runtime
-
-# Copy frontend dist to web assets (embed)
-COPY --from=frontend-builder /build/dist /build/core/cmd/server/web/assets
-
-# Copy index.html to web dir (go:embed index.html requires it in web.go dir)
-COPY --from=frontend-builder /build/dist/index.html /build/core/cmd/server/web/index.html
 
 # Copy built artifacts
 COPY --from=go-builder /build/core/cmd/server/web /opt/1panel/web
