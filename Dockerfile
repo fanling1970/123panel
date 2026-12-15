@@ -13,10 +13,10 @@ RUN cd frontend && npm ci
 
 COPY frontend/ ./frontend/
 
-# Build production frontend (vite outDir is ../core/cmd/server/web, resolves to /core/... from /build/frontend)
+# Build production frontend (vite outDir ../core/cmd/server/web resolves to /build/core/cmd/server/web)
 RUN cd frontend && npm run build:pro && \
     mkdir -p /build/dist && \
-    mv /core/cmd/server/web/* /build/dist/
+    mv /build/core/cmd/server/web/* /build/dist/
 
 ############################
 # Stage 2: Download Go modules
