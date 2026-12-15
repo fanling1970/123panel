@@ -21,6 +21,10 @@ RUN npm run build:pro
 ############################
 FROM golang:1.23-alpine AS go-base
 
+ARG TARGETARCH
+
+ENV GOTOOLCHAIN=auto
+
 WORKDIR /build
 
 # Install build dependencies
@@ -44,7 +48,7 @@ COPY . .
 
 # Build core binary
 RUN cd /build/core && \
-    CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build \
+    CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} go build \
     -trimpath \
     -ldflags '-s -w' \
     -o /build/1panel-core \
@@ -52,7 +56,7 @@ RUN cd /build/core && \
 
 # Build agent binary
 RUN cd /build/agent && \
-    CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build \
+    CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} go build \
     -trimpath \
     -ldflags '-s -w' \
     -o /build/1panel-agent \
