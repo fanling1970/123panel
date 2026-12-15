@@ -546,6 +546,7 @@ const onSave = async (key: string, val: any) => {
         await updateSetting(param);
         switch (key) {
             case 'Theme':
+                await updateXpackSettingByKey('Theme', val);
                 handleThemeChange(val);
                 break;
             case 'MenuTabs':

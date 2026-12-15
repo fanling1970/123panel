@@ -123,6 +123,10 @@ func (u *SettingService) GetSettingInfo() (*dto.SettingInfo, error) {
 	if settingMap["PanelCache"] == "" {
 		settingMap["PanelCache"] = dto.DefaultPanelCache
 	}
+	if settingMap["PanelTheme"] == "" {
+		settingMap["PanelTheme"] = "light"
+		_ = settingRepo.UpdateOrCreate("PanelTheme", settingMap["PanelTheme"])
+	}
 	repairAndSortHideMenu(settingMap)
 	var info dto.SettingInfo
 	arr, err := json.Marshal(settingMap)
@@ -228,7 +232,7 @@ func sortShowMenus(menus []dto.ShowMenu) {
 	})
 }
 
-func (u *SettingService) Update(c *gin.Context, key, value string) error {
+func (u *SettingService) UpdateXpackSetting(key, value string) error {
 	if auth.IsAPICredentialSetting(key) {
 		return buserr.New("ErrInvalidParams")
 	}
