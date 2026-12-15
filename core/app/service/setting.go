@@ -17,6 +17,8 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -230,6 +232,264 @@ func sortShowMenus(menus []dto.ShowMenu) {
 		}
 		return menus[i].Sort < menus[j].Sort
 	})
+}
+
+func (u *SettingService) Update(c *gin.Context, key, value string) error {
+	if auth.IsAPICredentialSetting(key) {
+		return buserr.New("ErrInvalidParams")
+	}
+	var config dto.PanelThemeSettings
+	if key == "PanelCache" {
+		var cacheConfig dto.PanelCache
+		decoder := json.NewDecoder(strings.NewReader(value))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&cacheConfig); err != nil {
+			return buserr.New("ErrInvalidParams")
+		}
+		if err := decoder.Decode(new(any)); err != io.EOF {
+			return buserr.New("ErrInvalidParams")
+		}
+		if cacheConfig.Tabs == nil || cacheConfig.Pagination == nil || cacheConfig.Refresh == nil || cacheConfig.Search == nil {
+			return buserr.New("ErrInvalidParams")
+		}
+		switch cacheConfig.Duration {
+		case "24h", "week", "month", "forever":
+		default:
+			return buserr.New("ErrInvalidParams")
+		}
+		data, _ := json.Marshal(cacheConfig)
+		return settingRepo.UpdateOrCreate(key, string(data))
+	}
+	if key == "PanelTheme" {
+		decoder := json.NewDecoder(strings.NewReader(value))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&config); err != nil {
+			return buserr.New("ErrInvalidParams")
+		}
+		if err := decoder.Decode(new(any)); err != io.EOF {
+			return buserr.New("ErrInvalidParams")
+		}
+		switch config.Skin {
+		case "light", "dark", "auto", "custom":
+		default:
+			return buserr.New("ErrInvalidParams")
+		}
+		switch config.TextLayout {
+		case "default", "compact":
+		default:
+			return buserr.New("ErrInvalidParams")
+		}
+		switch config.MenuDefault {
+		case "expand", "collapse":
+		default:
+			return buserr.New("ErrInvalidParams")
+		}
+		switch config.FontSize {
+		case "small", "standard", "large", "xlarge":
+		default:
+			return buserr.New("ErrInvalidParams")
+		}
+		switch config.TablePageSize {
+		case 10, 20, 50, 100:
+		default:
+			return buserr.New("ErrInvalidParams")
+		}
+		switch config.OverlayStyle {
+		case "default", "frosted", "transparent":
+		default:
+			return buserr.New("ErrInvalidParams")
+		}
+		switch config.CloseLayer {
+		case "single", "double", "none":
+		default:
+			return buserr.New("ErrInvalidParams")
+		}
+		switch config.OpenMode {
+		case "drawer", "dialog":
+		default:
+			return buserr.New("ErrInvalidParams")
+		}
+		switch config.DrawerPosition {
+		case "right", "left", "top", "bottom":
+		default:
+			return buserr.New("ErrInvalidParams")
+		}
+		for _, color := range []string{
+			config.Custom.BrandColor,
+			config.Custom.MainBgColor,
+			config.Custom.PopupBgColor,
+			config.Custom.TextColor,
+			config.Custom.LinkColor,
+			config.Custom.BorderColor,
+		} {
+			if color != "" {
+				if !isValidHexColor(color) {
+					return buserr.New("ErrInvalidParams")
+				}
+			}
+		}
+		if config.Custom.Radius < 0 || config.Custom.Radius > 24 {
+			return buserr.New("ErrInvalidParams")
+		}
+		if len([]rune(config.Custom.Title)) > 64 ||
+			len([]rune(config.Custom.Description)) > 64 ||
+			len([]rune(config.Custom.Copyright)) > 256 {
+			return buserr.New("ErrInvalidParams")
+		}
+		if len(config.Custom.FooterLinks) > 10 {
+			return buserr.New("ErrInvalidParams")
+		}
+		for _, link := range config.Custom.FooterLinks {
+			if len([]rune(link.Label)) > 32 || len(link.URL) > 512 {
+				return buserr.New("ErrInvalidParams")
+			}
+		}
+		for _, name := range []string{
+			config.Custom.Logo,
+			config.Custom.LogoCollapsed,
+			config.Custom.Favicon,
+			config.Custom.BgImage,
+			config.Custom.BgVideo,
+			config.Custom.LoginLogo,
+			config.Custom.LoginBgImage,
+			config.Custom.LoginBgVideo,
+		} {
+			if name == "" {
+				continue
+			}
+			if name != filepath.Base(name) || strings.Contains(name, "..") {
+				return buserr.New("ErrInvalidParams")
+			}
+		}
+		for _, remoteUrl := range []string{
+			config.Custom.BgImageUrl,
+			config.Custom.BgVideoUrl,
+			config.Custom.LoginBgImageUrl,
+			config.Custom.LoginBgVideoUrl,
+		} {
+			if len(remoteUrl) > 1024 {
+				return buserr.New("ErrInvalidParams")
+			}
+		}
+		data, err := json.Marshal(config)
+		if err != nil {
+			return buserr.New("ErrInvalidParams")
+		}
+		value = string(data)
+	}
+	oldVal, err := settingRepo.Get(repo.WithByKey(key))
+	if err != nil {
+		return err
+	}
+	if oldVal.Value == value && key != "HideMenu" {
+		return nil
+	}
+	sessionLifeTime := 0
+	switch key {
+	case "SessionTimeout":
+		sessionLifeTime, err = strconv.Atoi(value)
+		if err != nil {
+			return err
+		}
+	case "AppStoreLastModified":
+		exist, _ := settingRepo.Get(repo.WithByKey("AppStoreLastModified"))
+		if exist.ID == 0 {
+			_ = settingRepo.Create("AppStoreLastModified", value)
+			return nil
+		}
+	case "HideMenu":
+		var menus []dto.ShowMenu
+		if err := json.Unmarshal([]byte(value), &menus); err != nil {
+			return err
+		}
+		var previousMenus []dto.ShowMenu
+		_ = json.Unmarshal([]byte(oldVal.Value), &previousMenus)
+		menus, _ = menutree.PreserveMissingMenus(menus, previousMenus)
+		if len(menus) == 0 {
+			return fmt.Errorf("hide menu cannot be empty")
+		}
+		menus, _ = menutree.ReconcileHideMenuIntegrity(menus, previousMenus)
+		for i := 0; i < len(menus); i++ {
+			if menus[i].Label == "Home-Menu" || menus[i].Label == "App-Menu" || menus[i].Label == "Setting-Menu" {
+				menus[i].IsShow = true
+			}
+		}
+		menuItem, err := json.Marshal(&menus)
+		if err != nil {
+			return err
+		}
+		value = string(menuItem)
+	}
+	if oldVal.Value == value {
+		return nil
+	}
+
+	if err := settingRepo.Update(key, value); err != nil {
+		return err
+	}
+	if key == "PanelTheme" {
+		if err := settingRepo.UpdateOrCreate("Theme", config.Skin); err != nil {
+			return err
+		}
+	}
+	if key == "ExpirationDays" {
+		if err := xpack.AuthProvider.SyncPasswordExpirationTime(value); err != nil {
+			return err
+		}
+	}
+	if key == "SessionTimeout" {
+		global.SESSION.ApplyTimeout(sessionLifeTime)
+	}
+
+	switch key {
+	case "BindDomain":
+		if len(value) != 0 {
+			_ = global.SESSION.Clean()
+			CloseTerminalSessions("all", "", "")
+		}
+		if err := u.clearPasskeySettings(); err != nil {
+			return err
+		}
+	case "Language":
+		i18n.SetCachedDBLanguage(value)
+		if err := xpack.MultiNodeProvider.Sync(constant.SyncLanguage); err != nil {
+			global.LOG.Errorf("sync language to node failed, err: %v", err)
+		}
+	case "Theme":
+		panelValue, getErr := settingRepo.GetValueByKey("PanelTheme")
+		if getErr == nil && panelValue != "" {
+			var config dto.PanelThemeSettings
+			if err := json.Unmarshal([]byte(panelValue), &config); err == nil {
+				config.Skin = value
+				if data, marshalErr := json.Marshal(config); marshalErr == nil {
+					if err := settingRepo.UpdateOrCreate("PanelTheme", string(data)); err != nil {
+						return err
+					}
+				}
+			}
+		}
+	case "UpgradeBackupCopies":
+		dropBackupCopies()
+	case "ScriptSync":
+		if value == constant.StatusEnable {
+			StartSync()
+		} else {
+			global.Cron.Remove(global.ScriptSyncJobID)
+		}
+	case "Edition":
+		global.CONF.Base.Edition = value
+		if err := xpack.MultiNodeProvider.Sync(constant.SyncEdition); err != nil {
+			global.LOG.Errorf("sync edition to node failed, err: %v", err)
+		}
+	}
+
+	return nil
+}
+
+func isValidHexColor(color string) bool {
+	pattern := `^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$`
+	matched, _ := regexp.MatchString(pattern, color)
+	return matched
 }
 
 func (u *SettingService) UpdateXpackSetting(key, value string) error {
