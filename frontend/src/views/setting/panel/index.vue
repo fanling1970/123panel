@@ -397,29 +397,29 @@ const search = async () => {
     form.systemIP = agentRes.data.systemIP;
 
     const res = await getSettingInfo();
-    form.theme = res.data.theme;
-    form.menuTabs = res.data.menuTabs;
+    form.theme = res.data.theme || themeConfig.value.theme || 'light';
+    form.menuTabs = res.data.menuTabs || '';
     form.menuAccordion = res.data.menuAccordion || 'Disable';
     menuAccordion.value = form.menuAccordion === 'Enable';
     applyPanelCacheSettings(res.data.panelCache);
-    form.panelName = res.data.panelName;
-    form.language = res.data.language;
+    form.panelName = res.data.panelName || '';
+    form.language = res.data.language || 'zh';
     form.sessionTimeout = Number(res.data.sessionTimeout || 0);
     form.docSource = res.data.docSource || 'withByRegion';
-    form.edition = res.data.edition;
+    form.edition = res.data.edition || 'cn';
     docWithRegion.value = form.docSource === 'withByRegion';
     isIntl.value = form.edition === 'intl';
 
-    form.proxyUrl = res.data.proxyUrl;
-    form.proxyType = res.data.proxyType;
-    form.proxyPort = res.data.proxyPort;
+    form.proxyUrl = res.data.proxyUrl || '';
+    form.proxyType = res.data.proxyType || '';
+    form.proxyPort = res.data.proxyPort || '';
     form.proxyShow = form.proxyUrl ? form.proxyUrl + ':' + form.proxyPort : unset.value;
-    form.proxyUser = res.data.proxyUser;
-    form.proxyPasswd = res.data.proxyPasswd;
-    form.proxyPasswdKeep = res.data.proxyPasswdKeep;
+    form.proxyUser = res.data.proxyUser || '';
+    form.proxyPasswd = res.data.proxyPasswd || '';
+    form.proxyPasswdKeep = res.data.proxyPasswdKeep || '';
 
-    form.developerMode = res.data.developerMode;
-    form.hideMenu = res.data.hideMenu;
+    form.developerMode = res.data.developerMode || '';
+    form.hideMenu = res.data.hideMenu || '';
 
     if (isXpackOrEE.value) {
         const [xpackRes, proxyDockerRes] = await Promise.all([
