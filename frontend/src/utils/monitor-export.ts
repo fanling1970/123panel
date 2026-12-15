@@ -298,6 +298,117 @@ export function buildMonitorXLSX(tables: MonitorExportTable[]): Promise<Uint8Arr
 // Excel worksheets are limited to 1,048,576 rows (header included)
 export const XLSX_MAX_DATA_ROWS = 1048575;
 
+// monitor export writer interfaces
+export interface MonitorExportColumns {
+    name: string;
+    fields: string[];
+    headers: string[];
+}
+
+export interface MonitorExportWriter {
+    append(tableName: string, rows: any[][]): Promise<void>;
+    rowCount(tableName: string): number;
+    finish(): Promise<{
+        content: Uint8Array<ArrayBuffer>;
+        fileName: string;
+        type: string;
+        truncated: string[];
+    }>;
+    dispose(): Promise<void>;
+}
+
+export function createMonitorExportWriter(
+    columns: MonitorExportColumns[],
+    format: string,
+    baseName: string,
+): MonitorExportWriter {
+    const tables: Map<string, any[][]> = new Map();
+    columns.forEach((col) => tables.set(col.name, []));
+
+    const append = async (tableName: string, rows: any[][]): Promise<void> => {
+        const existing = tables.get(tableName);
+        if (existing) {
+            existing.push(...rows);
+        }
+    };
+
+    const rowCount = (tableName: string): number => {
+        return tables.get(tableName)?.length ?? 0;
+    };
+
+    const finish = async (): Promise<{
+        content: Uint8Array<ArrayBuffer>;
+        fileName: string;
+        type: string;
+        truncated: string[];
+    }> => {
+        const exportTables: MonitorExportTable[] = columns.map((col) => ({
+            name: col.name,
+            fields: col.fields,
+            headers: col.headers,
+            rows: tables.get(col.name) ?? [],
+        }));
+
+        const truncated: string[] = [];
+
+        if (format === 'json') {
+            const jsonStr = buildMonitorJSON(exportTables);
+            const encoder = new TextEncoder();
+            return {
+                content: encoder.encode(jsonStr),
+                fileName: `${baseName}.json`,
+                type: 'application/json',
+                truncated,
+            };
+        }
+
+        if (format === 'xlsx') {
+            const limited = exportTables.map((table) => {
+                if (table.rows.length <= XLSX_MAX_DATA_ROWS) {
+                    return table;
+                }
+                truncated.push(table.name);
+                return { ...table, rows: table.rows.slice(0, XLSX_MAX_DATA_ROWS) };
+            });
+            const xlsxContent = await buildMonitorXLSX(limited);
+            return {
+                content: xlsxContent,
+                fileName: `${baseName}.xlsx`,
+                type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                truncated,
+            };
+        }
+
+        // csv format
+        if (exportTables.length === 1) {
+            const csvContent = buildMonitorCSV(exportTables[0]);
+            const encoder = new TextEncoder();
+            return {
+                content: encoder.encode(csvContent),
+                fileName: `${baseName}-${exportTables[0].name}.csv`,
+                type: 'text/csv',
+                truncated,
+            };
+        }
+
+        const bundle = await zipFiles(
+            exportTables.map((table) => ({ name: `monitor-${table.name}.csv`, content: buildMonitorCSV(table) })),
+        );
+        return {
+            content: bundle,
+            fileName: `${baseName}.zip`,
+            type: 'application/zip',
+            truncated,
+        };
+    };
+
+    const dispose = async (): Promise<void> => {
+        tables.clear();
+    };
+
+    return { append, rowCount, finish, dispose };
+}
+
 // returns the names of tables whose rows were truncated to fit format limits
 export async function exportMonitorTables(
     tables: MonitorExportTable[],
