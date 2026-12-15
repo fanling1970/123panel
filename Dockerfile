@@ -46,6 +46,9 @@ WORKDIR /build
 # Copy all source code
 COPY . .
 
+# Create empty assets dir so go:embed passes compilation
+RUN mkdir -p /build/core/cmd/server/web/assets
+
 # Build core binary
 RUN cd /build/core && \
     CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} go build \
